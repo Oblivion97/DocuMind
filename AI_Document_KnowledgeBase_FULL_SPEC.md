@@ -663,8 +663,102 @@ Do not build deferred items in parallel with the core loop — the core loop is 
 
 ---
 
-## 17. Summary for the Implementing Agent
+## 17. v2 Feature Additions: Multi-Format Support, Document Management & UI Overhaul
 
-Build in this order: **schema → upload/storage → single-threaded job worker → OCR → embedding → hybrid search → chat → frontend → hardening.** Do not advance to the next phase until the current phase's testing scope (Section 11) passes — each phase's tests are written to be run by an agent directly (curl calls, DB queries, Docker stats, scripted browser checks), so there's no ambiguity about "done."
+This section specifies the next round of features, layered on top of the completed v1 build (Phases 1–6, Section 9 hardening). Each subsection includes the schema/backend/frontend changes needed and closes with an agent-testable Phase 7 definition of done, consistent with the rest of this spec.
+
+### 17.1 Multi-format document support (DOCX, XLSX)
+
+**Schema change:**
+```sql
+ALTER TABLE documents ADD COLUMN file_type TEXT NOT NULL DEFAULT 'pdf'; -- 'pdf' | 'docx' | 'xlsx'
+```
+
+**Extraction, per type (no OCR needed for either — both are native text/structured formats):**
+- **DOCX**: Apache POI (`XWPFDocument`) extracts paragraphs directly. Chunk by paragraph groups, same as PDF page-based chunking conceptually, but the "page" concept doesn't exist natively in a docx — track a **section/paragraph index** instead and store it in `pages.page_number` as a synthetic sequential value, with a `location_label` column added for human-readable display (e.g. "Section 3").
+- **XLSX**: Apache POI (`XSSFWorkbook`) extracts cell data per sheet. Chunk per sheet, in row ranges (e.g. 40 rows per chunk) rather than by page. Store `location_label` as e.g. `"Sheet: Revenue, Rows 10–50"`.
+
+```sql
+ALTER TABLE pages ADD COLUMN location_label TEXT; -- human-readable position, format varies by file_type
+```
+
+- The processing pipeline (Section 2.3) gains a routing step: `file_type` determines which extractor runs (PDFBox+Tesseract / POI-docx / POI-xlsx) before the shared chunk → embed → index steps, which are format-agnostic from that point on.
+- **Viewer honesty**: PDF.js only renders PDFs. Rather than adding heavyweight docx/xlsx-to-PDF conversion (LibreOffice headless would work but is a real resource cost on an 8GB box), v2 scope is: **docx/xlsx are fully searchable and chat-answerable, but citations for these formats open as a download rather than an inline page-jump viewer** — search/chat results still show `location_label` for context, they just don't get the PDF.js jump-to-page experience PDFs get. This is a deliberate, documented scope line, not an oversight.
+
+### 17.2 Download option on citation/file view
+
+- New endpoint: `GET /api/v1/documents/{id}/download` — same file stream as the existing `/file` endpoint, but with `Content-Disposition: attachment; filename="..."` instead of `inline`, forcing a save-as rather than in-browser render.
+- The PDF viewer modal (opened from a search result or chat citation) gets a persistent **Download** button in its header, alongside the existing page-jump view — calls the new endpoint directly.
+- For docx/xlsx citations (Section 17.1), the citation click *is* the download action directly, since there's no inline viewer for those types in v2.
+
+### 17.3 "Manage Documents" page
+
+- New button in the top bar (next to the existing stat badges) labeled **Manage Documents**, opening a dedicated full-page route (`/documents` in SvelteKit) — not a modal, since this needs real screen space for a full list/table.
+- Backend: extend `GET /api/v1/documents` to accept `?q=&type=&status=&module=&page=&size=&sort=` — the same endpoint the sidebar already uses, now with richer filtering for this page specifically.
+- Page contents: a searchable, filterable, paginated table — columns for name, version, type, status, upload date, size — with row actions: **view** (opens viewer/download per 17.2), **download**, **delete** (soft delete, per the existing recoverable-delete design), **reprocess** (for documents in `failed` status).
+- This page is where the "many documents" problem gets a real management surface, distinct from the lightweight sidebar (17.4) which is intentionally minimal.
+
+### 17.4 Sidebar: last 5–10 documents only, opens in new tab
+
+- The left sidebar's Documents list changes from "all documents" to **the 10 most recently uploaded**, ordered by `upload_date DESC` — a simple `LIMIT 10` on the existing query, no new endpoint needed.
+- Add a **"View all →"** link at the bottom of the sidebar list, linking to the Manage Documents page (17.3).
+- Clicking a document in the sidebar opens it in a **new browser tab** (`target="_blank"` on a link to `/documents/{id}`, a dedicated single-document view page showing the PDF.js viewer or download prompt), rather than replacing the current view — so searching/chatting isn't interrupted by a document click.
+
+### 17.5 Grouped, resolution-friendly search results UI
+
+**The problem:** with many documents in the corpus, a flat list of chunk-level results (the current UI, visible in the screenshot) becomes a long undifferentiated scroll once multiple documents each contribute several hits — hard to scan by document.
+
+**The fix — two-level results, master/detail layout:**
+```
+┌─────────────────────────────┬───────────────────────────────────┐
+│ Matching documents (left)   │ Hits within selected document      │
+│                              │ (right)                            │
+│ ○ CR_HOFIN_2024_[BEFHO-]...  │ p.39  adjustment payable voucher   │
+│    6 hits                   │   on difference payable amount...  │
+│ ○ CR_HOFIN-2024_FINHOV2-391  │                                     │
+│    2 hits                   │ p.46  Adjustment Payable Voucher   │
+│ ○ CR_HOFIN_2024_[FINHOV2...  │   Project Account code Debit...    │
+│    1 hit                    │                                     │
+└─────────────────────────────┴───────────────────────────────────┘
+```
+- Left pane: one row per **document**, not per chunk — document name, total hit count, and the single highest-relevance snippet as a preview. Clicking a row selects it (highlighted state).
+- Right pane: all hits for the **selected** document, each with page number/location label, highlighted snippet, and click-to-open (existing behavior from Section 6.7/17.2).
+- **Backend change**: add `GET /api/v1/search/grouped?q=...` returning results pre-grouped by document (`[{ documentId, documentName, hitCount, topSnippet, hits: [...] }]`) rather than a flat array — grouping server-side keeps pagination/ranking consistent rather than re-grouping an already-paginated flat list client-side, which would break at the page boundary.
+- **Responsive behavior** (the "resolution friendly" requirement): on narrow viewports (below a defined breakpoint, e.g. 768px), the two panes stack vertically instead of side-by-side — document list on top (collapsible), hits below, selecting a document scrolls the hits into view rather than requiring two visible columns. Use CSS Grid with `grid-template-columns` switching between `1fr` (stacked) and a fixed-left/flexible-right split via a media query, not a JS-computed layout — keeps it robust without added complexity.
+
+### 17.6 Apple-inspired motion and micro-interactions
+
+"Inspired by," not a literal clone — the goal is restraint and physical plausibility, not decoration. Concretely:
+
+- **Easing**: use `cubic-bezier(0.4, 0.0, 0.2, 1)` ("ease-out" style) for anything appearing/expanding, and its reverse for anything collapsing/dismissing — avoid linear or default browser easing, which reads as mechanical rather than physical.
+- **Duration discipline**: 150–250ms for small UI state changes (hover, selection, panel toggle), 300–400ms for larger transitions (page/panel swaps). Nothing longer — Apple's motion language is fast and subtle, not slow and showy.
+- **Implementation**: use **Svelte's built-in transition/animate directives** (`fade`, `fly`, `scale`, `flip`) with the custom easing above — deliberately not a heavier animation library (Framer Motion-equivalents), consistent with this project's resource-conscious philosophy. Svelte's transitions compile to plain CSS/JS with no runtime library cost.
+- **Concrete places to apply it**:
+  - Search results and document rows: subtle `fade` + slight `fly` (8px upward) on appearance, staggered a few ms apart when a new result set loads.
+  - Hover states on document rows/buttons: scale to `1.01–1.02` with a soft shadow lift, not a color-only change.
+  - The Manage Documents page and single-document view (new tab): fade-in on load rather than an abrupt paint.
+  - Status badge changes (pending → processing → ready): animate the badge's background color transition rather than an instant swap, so state changes feel noticed rather than jarring.
+  - Loading states: prefer a subtle skeleton shimmer over a spinner where a layout is already known (e.g. the search results panel while a query is in flight) — feels calmer and closer to native macOS/iOS loading patterns than a spinning indicator.
+- **What to avoid**: bounce/elastic easing (reads as playful/toy-like, not Apple's register), parallax or 3D-tilt effects (unnecessary complexity for a document tool), animating more than one property change per interaction where a single one would read clearly.
+
+---
+
+### Phase 7 — v2 Feature Additions
+**Build:** Sections 17.1–17.6 above.
+
+**Testing scope (agent-run):**
+1. Upload a `.docx` and a `.xlsx` file → assert both reach `status: ready`, `file_type` is stored correctly, and `GET /api/v1/search?q=...` returns hits from both with a populated `location_label`.
+2. `curl /api/v1/documents/{id}/download` for a PDF → assert `Content-Disposition: attachment` header (distinct from `/file`'s `inline`).
+3. Load `/documents` (Manage Documents page) → assert it renders a paginated table independent of the sidebar, and that filtering by `type=xlsx` returns only spreadsheet documents.
+4. Assert the sidebar's document list never renders more than 10 items regardless of total corpus size, and that clicking one opens `/documents/{id}` in a new tab (not a navigation of the current page).
+5. `curl /api/v1/search/grouped?q=...` against a corpus with hits spread across 3+ documents → assert the response is grouped by `documentId` with a correct `hitCount` per group, not a flat array.
+6. Playwright: at a narrow viewport width (e.g. 375px), assert the search results layout stacks vertically (single column); at a wide viewport (e.g. 1440px), assert it renders as two side-by-side panes — same underlying data, layout only.
+7. Playwright: assert transition durations on a sampled UI interaction (e.g. search result appearance) fall within the 150–400ms range specified in 17.6, and that no `bounce`/elastic easing curve is present in the compiled CSS.
+
+---
+
+## 18. Summary for the Implementing Agent
+
+Build in this order: **schema → upload/storage → single-threaded job worker → OCR → embedding → hybrid search → chat → frontend → hardening → v2 features (Section 17).** Do not advance to the next phase until the current phase's testing scope (Section 11) passes — each phase's tests are written to be run by an agent directly (curl calls, DB queries, Docker stats, scripted browser checks), so there's no ambiguity about "done."
 
 The one rule that overrides all others: **never let more than one processing job run concurrently, and never let any container exceed its assigned memory limit.** Phase 2's concurrency test and Phase 6's `docker stats` check exist specifically to catch a violation of this rule — treat a failure of either as a blocking bug, not a minor issue, regardless of what else is working.

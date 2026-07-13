@@ -254,3 +254,31 @@ Explicitly out of scope per spec 9.9: event sourcing/CQRS, service mesh/API gate
 - `MethodArgumentTypeMismatchException` (e.g. an invalid-UUID path variable) returns `500` instead of `400` — noted during item #7's live verification, not fixed (out of scope for that item).
 - `docker-compose.yml` has no `healthcheck:` block wired to the new `/health/ready` (item #8) — endpoint exists and works, just not consumed by Compose/an orchestrator yet.
 - Items #10 (OWASP Dependency-Check) and #11 (Testcontainers integration/contract tests) are code-complete and locally exercised as far as this sandbox allows, but neither has a confirmed runtime pass here: OWASP's first-run NVD sync (no API key) is slow and was still running as of the last update to this file — check back for the actual result; Testcontainers needs Docker socket access this sandbox user doesn't have (`/var/run/docker.sock` is `root:docker`-only). Both will run for real once either (a) this user is added to the host's `docker` group, or (b) the repo is pushed to GitHub and `.github/workflows/backend-ci.yml` runs on a hosted runner.
+
+## Remaining work (2026-07-13 audit — repo now pushed to GitHub, not yet started)
+
+Full re-read of `AI_Document_KnowledgeBase_FULL_SPEC.md` against the current codebase. Nothing below has been started; listed here so a future session can pick up without re-deriving this audit.
+
+### Quick fixes
+- [ ] `MethodArgumentTypeMismatchException` (e.g. invalid-UUID path variable) returns `500` instead of `400` — add a `GlobalExceptionHandler` case mapping it to `400 INVALID_PARAMETER` (carried over from Section 9 follow-ups above).
+- [ ] `docker-compose.yml`'s `app` service has no `healthcheck:` block wired to `/health/ready` — endpoint exists and works, just not consumed by Compose.
+
+### Versioning gap (spec 6.1 — core v1 loop, not deferred)
+- [ ] Backend: `DocumentController` returns `409` with `options: ["replace", "keep_both", "cancel"]` on checksum conflict, but no endpoint/parameter actually executes any of the three choices — upload always creates `version = 1`, there's no code path that increments `version` on re-upload.
+- [ ] Frontend: on `409`, `+page.svelte` just renders `Duplicate: <message>` as inert text — no buttons/choice for the user to act on.
+- Needs: a way for the client to resubmit the upload with an explicit `replace`/`keep_both`/`cancel` choice (e.g. a query param or second endpoint), `DocumentService` logic to insert the new version row on `replace`, and frontend UI (buttons) wired to it.
+
+### Section 9 follow-through (code-complete, unverified — now unblocked)
+- [ ] Confirm OWASP Dependency-Check and Testcontainers integration/contract tests (`DocumentControllerIntegrationTest`, `OpenApiContractTest`) actually pass by watching a real run of `.github/workflows/backend-ci.yml` now that the repo has a GitHub remote (`Oblivion97/DocuMind`) — needs `NVD_API_KEY` repo secret set for OWASP to run at reasonable speed.
+- [ ] Add a JaCoCo coverage-percentage `<rule>` once more of the testing pyramid is filled in (deliberately skipped so far — see item #11 above).
+
+### Section 17 / Phase 7 — v2 features (entirely unbuilt)
+- [ ] **17.1 Multi-format support (DOCX/XLSX)**: `documents.file_type` column + migration, Apache POI extraction (`XWPFDocument` for docx, `XSSFWorkbook` for xlsx), `pages.location_label` column, processing-pipeline routing step by `file_type`, viewer falls back to download-only for non-PDF citations.
+- [ ] **17.2 Download endpoint**: `GET /api/v1/documents/{id}/download` (same stream as `/file` but `Content-Disposition: attachment`), Download button in the PDF viewer modal header, docx/xlsx citations download directly.
+- [ ] **17.3 Manage Documents page**: new `/documents` SvelteKit route, extend `GET /api/v1/documents` with `?q=&type=&status=&module=&page=&size=&sort=`, paginated table with view/download/delete/reprocess row actions.
+- [ ] **17.4 Sidebar limited to 10 recent docs**: `LIMIT 10` ordered by `upload_date DESC`, "View all →" link to Manage Documents, sidebar document click opens `/documents/{id}` in a new tab instead of replacing the current view.
+- [ ] **17.5 Grouped master/detail search UI**: new `GET /api/v1/search/grouped?q=...` returning `[{documentId, documentName, hitCount, topSnippet, hits: [...]}]`, two-pane layout (document list left, hits right), responsive stacking below 768px via CSS Grid media query.
+- [ ] **17.6 Apple-inspired motion**: Svelte transition/animate directives (`fade`/`fly`/`scale`/`flip`) with `cubic-bezier(0.4, 0.0, 0.2, 1)` easing, 150–250ms small transitions / 300–400ms large ones, applied to search result rows, hover states, Manage Documents page, status badge changes, skeleton-shimmer loading states. No bounce/elastic easing, no parallax/3D-tilt.
+- [ ] Phase 7 testing scope (spec Section 13, Phase 7) once the above is built: multi-format upload assertions, download header check, Manage Documents pagination/filtering, sidebar 10-item cap + new-tab click, grouped-search response shape, Playwright viewport/transition-duration checks.
+
+Priority ordering not yet decided — resume by asking which of (quick fixes + versioning gap), (Section 9 CI verification), or (Section 17 v2 features) to tackle first.
