@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter>
+    <!-- Spring-managed JPA entities/DTOs: fields are set via reflection/setters after
+         construction, and mutable-field warnings on getters/setters are expected there. -->
+    <Match>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+
+    <!-- ChatService builds an LLM prompt, not console/log output — the embedded \n in the text
+         block must stay a literal newline (network payload sent as-is to the model), not the
+         platform-dependent %n SpotBugs suggests. -->
+    <Match>
+        <Class name="com.knowledgebase.chat.application.ChatService"/>
+        <Bug pattern="VA_FORMAT_STRING_USES_NEWLINE"/>
+    </Match>
+</FindBugsFilter>

@@ -1,0 +1,51 @@
+# ---- Backend (Java / Maven) ----
+backend/target/
+backend/logs/
+*.class
+*.jar
+!backend/.mvn/wrapper/*.jar
+
+# ---- Frontend (SvelteKit / Node) ----
+frontend/node_modules/
+frontend/build/
+frontend/.svelte-kit/
+frontend/.output/
+frontend/.vercel/
+frontend/.netlify/
+frontend/.wrangler/
+frontend/vite.config.js.timestamp-*
+frontend/vite.config.ts.timestamp-*
+frontend/test-results/
+frontend/playwright-report/
+
+# ---- Embedder (Python) ----
+embedder/__pycache__/
+embedder/*.pyc
+embedder/.venv/
+embedder/venv/
+
+# ---- Runtime data / generated document storage ----
+storage/
+backups/
+db/data/
+pgdata/
+
+# ---- Env / secrets ----
+.env
+.env.*
+!.env.example
+
+# ---- IDE / OS ----
+.vscode/
+.idea/
+.claude/
+*.iml
+.DS_Store
+Thumbs.db
+
+# ---- Logs ----
+*.log
+logs/
+
+# ---- Misc generated docs kept out of version control ----
+DocuMind-Project-Report.pdf

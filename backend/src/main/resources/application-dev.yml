@@ -1,0 +1,7 @@
+logging:
+  level:
+    com.knowledgebase: DEBUG
+
+springdoc:
+  swagger-ui:
+    enabled: true

@@ -1,0 +1,9 @@
+logging:
+  level:
+    com.knowledgebase: WARN
+
+# Swagger UI stays reachable in prod today (spec 9.2 doesn't ask for it to be gated, and there's
+# no auth layer yet to put in front of it either way) — api-docs.enabled left true deliberately.
+springdoc:
+  swagger-ui:
+    enabled: false

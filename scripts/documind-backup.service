@@ -1,0 +1,9 @@
+[Unit]
+Description=DocuMind nightly backup (pg_dump + storage/ copy)
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/mahmudul/Documents/Development/Exp/DocuMind
+ExecStart=/home/mahmudul/Documents/Development/Exp/DocuMind/scripts/backup.sh
+User=root

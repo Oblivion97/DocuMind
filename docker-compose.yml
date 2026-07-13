@@ -1,0 +1,73 @@
+version: "3.9"
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: knowledgebase
+      POSTGRES_USER: kb_user
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-kb_password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    ports:
+      - "5433:5432"
+    # NOTE: `deploy.resources.limits` only takes effect under `docker stack deploy` (Swarm mode).
+    # Plain `docker-compose up` / `docker compose up` silently ignores it, so the classic
+    # `mem_limit`/`cpus` keys below are what actually enforce the caps in this setup.
+    mem_limit: 1.5g
+    cpus: "2"
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1.5G
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      JAVA_OPTS: "-Xmx1200m"
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/knowledgebase
+      SPRING_DATASOURCE_USERNAME: kb_user
+      DB_PASSWORD: ${DB_PASSWORD:-kb_password}
+      LLM_API_KEY: ${LLM_API_KEY:-ollama}
+      LLM_API_BASE: ${LLM_API_BASE:-http://host.docker.internal:11434/v1}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:1.5b}
+      EMBEDDER_URL: http://embedder:8000/embed
+      STORAGE_PATH: /app/storage
+    volumes:
+      - ./storage:/app/storage
+    ports:
+      - "8080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - postgres
+      - embedder
+    mem_limit: 1.5g
+    cpus: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "3"
+          memory: 1.5G
+    restart: unless-stopped
+
+  embedder:
+    build: ./embedder
+    ports:
+      - "8000:8000"
+    mem_limit: 800m
+    cpus: "2"
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 800M
+    restart: unless-stopped
+
+volumes:
+  pgdata:
